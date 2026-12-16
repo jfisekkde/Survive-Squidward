@@ -1,0 +1,1100 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <!-- Full-screen mobile viewport without zooming -->
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+    
+    <!-- Apple & Android Standalone Mobile App Meta Tags (No icon tags included) -->
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+    <meta name="apple-mobile-web-app-title" content="Dark Forest">
+    <meta name="mobile-web-app-capable" content="yes">
+    <meta name="theme-color" content="#000000">
+
+    <title>3D Dark Forest</title>
+
+    <!-- Load Google Font for Scary Horror Typography -->
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Creepster&display=swap" rel="stylesheet">
+
+    <!-- Load Tailwind CSS for responsive touch controls & minimal HUD -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- Load Three.js r128 for 3D rendering -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+    <!-- Load Tone.js for procedural eerie forest ambience & footsteps -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/tone/14.8.49/Tone.js"></script>
+
+    <style>
+        * {
+            box-sizing: border-box;
+            margin: 0;
+            padding: 0;
+            user-select: none;
+            -webkit-user-select: none;
+            -webkit-touch-callout: none;
+        }
+
+        html, body {
+            width: 100%;
+            height: 100%;
+            background-color: #000000;
+            overflow: hidden;
+            touch-action: none;
+            font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+        }
+
+        canvas {
+            display: block;
+            width: 100%;
+            height: 100%;
+            transition: filter 0.15s ease;
+        }
+
+        .horror-font {
+            font-family: 'Creepster', cursive, sans-serif;
+        }
+
+        /* Subtle vignette to heighten claustrophobic flashlight vision */
+        .vignette {
+            pointer-events: none;
+            background: radial-gradient(circle at center, transparent 32%, rgba(0, 0, 0, 0.85) 85%, #000000 100%);
+        }
+
+        /* Film Grain Overlay when entity is super close */
+        #grain-overlay {
+            pointer-events: none;
+            opacity: 0;
+            background-image: url("data:image/svg+xml,%3Csvg viewBox='0 0 200 200' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='noiseFilter'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23noiseFilter)' opacity='0.45'/%3E%3C/svg%3E");
+            mix-blend-mode: overlay;
+            transition: opacity 0.1s ease;
+        }
+
+        /* Touch Joystick Base */
+        #joystick-zone {
+            touch-action: none;
+        }
+
+        @keyframes jumpscareShake {
+            0% { transform: translate(0, 0) scale(1.05); }
+            15% { transform: translate(-14px, 10px) scale(1.18); }
+            30% { transform: translate(12px, -12px) scale(1.12); }
+            45% { transform: translate(-10px, -8px) scale(1.22); }
+            60% { transform: translate(14px, 8px) scale(1.15); }
+            75% { transform: translate(-8px, 12px) scale(1.25); }
+            90% { transform: translate(10px, -10px) scale(1.18); }
+            100% { transform: translate(0, 0) scale(1.1); }
+        }
+
+        .jumpscare-active {
+            animation: jumpscareShake 0.12s infinite;
+        }
+    </style>
+</head>
+<body class="relative w-screen h-screen bg-black overflow-hidden">
+
+    <!-- 3D WebGL Canvas -->
+    <div id="canvas-container" class="absolute inset-0 w-full h-full"></div>
+
+    <!-- Claustrophobic Darkness Vignette -->
+    <div class="vignette absolute inset-0 z-10"></div>
+
+    <!-- Directional Red Proximity Streak Overlay -->
+    <div id="proximity-tint" class="absolute inset-0 z-10 pointer-events-none"></div>
+
+    <!-- Film Grain Overlay (Super-Close Distortion) -->
+    <div id="grain-overlay" class="absolute inset-0 z-10"></div>
+
+    <!-- One-Time Setup Screen: Import Permanent Nextbot Image & Audio -->
+    <div id="import-overlay" class="hidden absolute inset-0 z-40 bg-black flex flex-col items-center justify-center p-6 text-center">
+        <div class="max-w-xs w-full space-y-4">
+            <label for="img-input" id="img-label" class="cursor-pointer block w-full py-4 px-5 rounded-2xl bg-neutral-950 border border-neutral-800 active:scale-95 transition">
+                <span id="img-status" class="text-neutral-300 text-sm font-semibold tracking-wider uppercase">1. Import Entity Image</span>
+            </label>
+            <input id="img-input" type="file" accept="image/*" class="hidden">
+
+            <label for="aud-input" id="aud-label" class="cursor-pointer block w-full py-4 px-5 rounded-2xl bg-neutral-950 border border-neutral-800 active:scale-95 transition">
+                <span id="aud-status" class="text-neutral-300 text-sm font-semibold tracking-wider uppercase">2. Import Proximity Audio</span>
+            </label>
+            <input id="aud-input" type="file" accept="audio/*" class="hidden">
+
+            <button id="confirm-assets-btn" disabled class="w-full py-4 rounded-2xl bg-neutral-900 border border-neutral-800 text-neutral-600 font-bold tracking-widest uppercase text-sm transition disabled:opacity-40">
+                Save & Continue
+            </button>
+        </div>
+    </div>
+
+    <!-- Minimalist Start Screen: Basic "PLAY" Button in Scary Font, Nothing Else -->
+    <div id="start-overlay" class="hidden absolute inset-0 z-30 bg-black/95 flex items-center justify-center">
+        <button id="start-btn" class="horror-font text-6xl sm:text-7xl tracking-widest text-red-700 hover:text-red-500 active:scale-95 transition px-10 py-6">
+            PLAY
+        </button>
+    </div>
+
+    <!-- Jumpscare Screen Overlay -->
+    <div id="jumpscare-overlay" class="hidden absolute inset-0 z-50 bg-black flex items-center justify-center overflow-hidden">
+        <img id="jumpscare-img" src="" alt="" class="w-full h-full object-cover jumpscare-active">
+    </div>
+
+    <!-- Minimalist Top Controls (Flashlight Toggle & Sound) -->
+    <div class="absolute top-0 left-0 right-0 z-20 flex items-center justify-between p-4 pt-6 pointer-events-none">
+        <div class="text-[11px] tracking-widest uppercase text-neutral-600 font-mono bg-black/60 px-3 py-1.5 rounded-xl border border-neutral-900">
+            <span id="coords-display">0m, 0m</span>
+        </div>
+
+        <div class="flex items-center space-x-2 pointer-events-auto">
+            <button id="flashlight-btn" class="p-3 rounded-2xl bg-neutral-950/90 border border-neutral-800 text-amber-200/90 text-sm active:scale-95 transition" aria-label="Toggle Flashlight">
+                🔦
+            </button>
+            <button id="audio-btn" class="p-3 rounded-2xl bg-neutral-950/90 border border-neutral-800 text-neutral-400 text-sm active:scale-95 transition" aria-label="Toggle Audio">
+                🔊
+            </button>
+        </div>
+    </div>
+
+    <!-- Mobile Touch Controls: Left Virtual Joystick (Move) + Right Drag Area (Look) -->
+    <div id="touch-ui" class="absolute inset-0 z-20 pointer-events-none flex">
+        <!-- Left Half: Movement Joystick -->
+        <div id="joystick-zone" class="w-1/2 h-full relative pointer-events-auto flex items-end justify-start p-8">
+            <div id="joystick-base" class="w-28 h-28 rounded-full border border-neutral-800/70 bg-neutral-950/40 flex items-center justify-center opacity-50 transition-opacity">
+                <div id="joystick-knob" class="w-11 h-11 rounded-full bg-neutral-700/60 border border-neutral-500/50"></div>
+            </div>
+        </div>
+
+        <!-- Right Half: Look / Turn Drag Zone -->
+        <div id="look-zone" class="w-1/2 h-full pointer-events-auto"></div>
+    </div>
+
+    <script>
+        /**
+         * ============================================================================
+         * 1. STANDALONE WEB APP MANIFEST & PERMANENT INDEXEDDB ASSET STORAGE
+         * ============================================================================
+         */
+        (function setupStandaloneManifest() {
+            try {
+                const manifest = {
+                    name: "3D Dark Forest",
+                    short_name: "Dark Forest",
+                    start_url: ".",
+                    display: "standalone",
+                    background_color: "#000000",
+                    theme_color: "#000000"
+                };
+                const blob = new Blob([JSON.stringify(manifest)], { type: 'application/json' });
+                const link = document.createElement('link');
+                link.rel = 'manifest';
+                link.href = URL.createObjectURL(blob);
+                document.head.appendChild(link);
+            } catch (e) {}
+        })();
+
+        const DB_NAME = 'DarkForestNextbotDB';
+        const STORE_NAME = 'assetsStore';
+
+        function openAssetDB() {
+            return new Promise((resolve, reject) => {
+                const req = indexedDB.open(DB_NAME, 1);
+                req.onupgradeneeded = (e) => {
+                    const db = e.target.result;
+                    if (!db.objectStoreNames.contains(STORE_NAME)) {
+                        db.createObjectStore(STORE_NAME);
+                    }
+                };
+                req.onsuccess = () => resolve(req.result);
+                req.onerror = () => reject(req.error);
+            });
+        }
+
+        async function saveAsset(key, blob) {
+            const db = await openAssetDB();
+            return new Promise((resolve, reject) => {
+                const tx = db.transaction(STORE_NAME, 'readwrite');
+                tx.objectStore(STORE_NAME).put(blob, key);
+                tx.oncomplete = () => resolve();
+                tx.onerror = () => reject(tx.error);
+            });
+        }
+
+        async function loadAsset(key) {
+            const db = await openAssetDB();
+            return new Promise((resolve, reject) => {
+                const tx = db.transaction(STORE_NAME, 'readonly');
+                const req = tx.objectStore(STORE_NAME).get(key);
+                req.onsuccess = () => resolve(req.result || null);
+                req.onerror = () => reject(req.error);
+            });
+        }
+
+        let importedImageUrl = null;
+        let importedAudioUrl = null;
+        let pendingImageFile = null;
+        let pendingAudioFile = null;
+
+        // Web Audio API Setup for Proximity Volume + Loud Jumpscare Boost
+        let audioCtx = null;
+        let proximityAudioEl = null;
+        let proximityGainNode = null;
+        let proximityConnected = false;
+
+        function setupEntityAudio(url) {
+            proximityAudioEl = new Audio(url);
+            proximityAudioEl.loop = true;
+            proximityAudioEl.crossOrigin = 'anonymous';
+        }
+
+        function initProximityWebAudio() {
+            if (!proximityAudioEl || proximityConnected) return;
+            try {
+                const AudioContextClass = window.AudioContext || window.webkitAudioContext;
+                audioCtx = new AudioContextClass();
+                const source = audioCtx.createMediaElementSource(proximityAudioEl);
+                proximityGainNode = audioCtx.createGain();
+                proximityGainNode.gain.value = 0;
+                source.connect(proximityGainNode);
+                proximityGainNode.connect(audioCtx.destination);
+                proximityConnected = true;
+            } catch (e) {
+                console.warn("WebAudio gain fallback:", e);
+            }
+        }
+
+        /**
+         * ============================================================================
+         * 2. PROCEDURAL EERIE AUDIO (TONE.JS)
+         * ============================================================================
+         */
+        let audioReady = false;
+        let audioMuted = false;
+        let windNoise, windFilter, stepSynth, clickSynth;
+        let stepTimer = 0;
+
+        async function initAudio() {
+            if (audioReady) return;
+            try {
+                await Tone.start();
+
+                // Low eerie forest wind drone
+                windFilter = new Tone.Filter({
+                    type: "lowpass",
+                    frequency: 190,
+                    Q: 3
+                }).toDestination();
+
+                windNoise = new Tone.Noise("brown").connect(windFilter);
+                windNoise.volume.value = -24;
+                windNoise.start();
+
+                // Subtle crunching footstep sound
+                const stepFilter = new Tone.Filter(450, "bandpass").toDestination();
+                stepSynth = new Tone.NoiseSynth({
+                    noise: { type: "pink" },
+                    envelope: { attack: 0.01, decay: 0.09, sustain: 0, release: 0.04 },
+                    volume: -22
+                }).connect(stepFilter);
+
+                // Flashlight click sound
+                clickSynth = new Tone.MembraneSynth({
+                    pitchDecay: 0.01,
+                    octaves: 2,
+                    envelope: { attack: 0.001, decay: 0.04, sustain: 0, release: 0.01 },
+                    volume: -14
+                }).toDestination();
+
+                audioReady = true;
+            } catch (e) {
+                console.warn("Audio initialization skipped:", e);
+            }
+        }
+
+        function triggerFootstep() {
+            if (!audioReady || audioMuted || !stepSynth) return;
+            try {
+                stepSynth.triggerAttackRelease("32n");
+            } catch (e) {}
+        }
+
+        function triggerFlashlightClick() {
+            if (!audioReady || audioMuted || !clickSynth) return;
+            try {
+                clickSynth.triggerAttackRelease("C4", "64n");
+            } catch (e) {}
+        }
+
+        /**
+         * ============================================================================
+         * 3. THREE.JS PITCH-BLACK NIGHT SCENE & SHORT-RANGE FLASHLIGHT
+         * ============================================================================
+         */
+        const container = document.getElementById('canvas-container');
+        const scene = new THREE.Scene();
+
+        // Pitch-black sky & aggressive exponential fog so nothing is visible past ~20 units
+        scene.background = new THREE.Color(0x000000);
+        scene.fog = new THREE.FogExp2(0x000000, 0.145);
+
+        const camera = new THREE.PerspectiveCamera(68, window.innerWidth / window.innerHeight, 0.1, 28);
+        camera.position.set(0, 1.7, 0);
+        camera.rotation.order = 'YXZ';
+
+        const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: "high-performance" });
+        renderer.setSize(window.innerWidth, window.innerHeight);
+        renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+        renderer.shadowMap.enabled = false;
+        container.appendChild(renderer.domElement);
+
+        // Near-zero ambient light: you literally cannot see anything outside the flashlight beam
+        const ambientLight = new THREE.AmbientLight(0x030407, 0.15);
+        scene.add(ambientLight);
+
+        // Player Flashlight (Narrow cone, short distance, realistic falloff)
+        let flashlightOn = true;
+        const flashlight = new THREE.SpotLight(0xfff3d6, 3.2, 22, Math.PI * 0.16, 0.65, 1.8);
+        flashlight.position.set(0.18, -0.15, 0); // Slightly offset like holding a flashlight in right hand
+
+        const flashlightTarget = new THREE.Object3D();
+        flashlightTarget.position.set(0, -0.1, -10);
+
+        camera.add(flashlight);
+        camera.add(flashlightTarget);
+        flashlight.target = flashlightTarget;
+
+        // Subtle close-range bounce light right around the player's feet/hands
+        const bounceLight = new THREE.PointLight(0xffe8bd, 0.35, 3.5, 2);
+        bounceLight.position.set(0, -0.3, -0.5);
+        camera.add(bounceLight);
+
+        scene.add(camera);
+
+        /**
+         * ============================================================================
+         * 4. INFINITE PROCEDURAL SCARY FOREST GENERATOR (CHUNK SYSTEM)
+         * Generates deterministic chunks around the player forever in all directions.
+         * ============================================================================
+         */
+        const CHUNK_SIZE = 24;
+        const RENDER_RADIUS = 2; // 5x5 chunks around player (covers well beyond fog cutoff)
+        const activeChunks = new Map();
+
+        // Shared Geometries & Dark Materials for High Mobile FPS
+        const groundGeo = new THREE.PlaneGeometry(CHUNK_SIZE, CHUNK_SIZE, 8, 8);
+        groundGeo.rotateX(-Math.PI / 2);
+
+        const groundMat = new THREE.MeshStandardMaterial({
+            color: 0x161412,
+            roughness: 0.98,
+            metalness: 0.02
+        });
+
+        const trunkGeo = new THREE.CylinderGeometry(0.18, 0.36, 9.5, 7);
+        trunkGeo.translate(0, 4.75, 0);
+        const trunkMat = new THREE.MeshStandardMaterial({
+            color: 0x1f1916,
+            roughness: 0.95
+        });
+
+        const branchGeo = new THREE.CylinderGeometry(0.04, 0.11, 2.4, 5);
+        branchGeo.translate(0, 1.2, 0);
+
+        const foliageGeo = new THREE.ConeGeometry(1.7, 4.6, 6);
+        foliageGeo.translate(0, 5.8, 0);
+        const foliageMat = new THREE.MeshStandardMaterial({
+            color: 0x0b140d,
+            roughness: 0.95
+        });
+
+        const rockGeo = new THREE.DodecahedronGeometry(0.65, 0);
+        const rockMat = new THREE.MeshStandardMaterial({
+            color: 0x222426,
+            roughness: 0.9
+        });
+
+        // Deterministic Pseudo-Random Hash per Chunk Coordinate
+        function seededRandom(seed) {
+            let x = Math.sin(seed) * 10000;
+            return x - Math.floor(x);
+        }
+
+        function createChunk(cx, cz) {
+            const group = new THREE.Group();
+            group.position.set(cx * CHUNK_SIZE, 0, cz * CHUNK_SIZE);
+
+            // Ground plane
+            const ground = new THREE.Mesh(groundGeo, groundMat);
+            group.add(ground);
+
+            const baseSeed = cx * 73856093 ^ cz * 19349663;
+            const treeCount = 13 + Math.floor(seededRandom(baseSeed + 1) * 7);
+            const colliders = [];
+
+            for (let i = 0; i < treeCount; i++) {
+                const s = baseSeed + i * 97;
+                const lx = (seededRandom(s + 2) - 0.5) * CHUNK_SIZE;
+                const lz = (seededRandom(s + 3) - 0.5) * CHUNK_SIZE;
+
+                // Keep immediate spawn origin (0,0) clear so player doesn't spawn inside a tree
+                const worldX = cx * CHUNK_SIZE + lx;
+                const worldZ = cz * CHUNK_SIZE + lz;
+                if (Math.hypot(worldX, worldZ) < 3.2) continue;
+
+                const scaleH = 0.8 + seededRandom(s + 4) * 0.65;
+                const scaleW = 0.75 + seededRandom(s + 5) * 0.7;
+                const isDeadTree = seededRandom(s + 6) > 0.42; // Creepy bare dead trees mixed with dark pines
+
+                const treeGroup = new THREE.Group();
+                treeGroup.position.set(lx, 0, lz);
+                treeGroup.rotation.y = seededRandom(s + 7) * Math.PI * 2;
+                // Slight eerie lean
+                treeGroup.rotation.z = (seededRandom(s + 8) - 0.5) * 0.08;
+
+                const trunk = new THREE.Mesh(trunkGeo, trunkMat);
+                trunk.scale.set(scaleW, scaleH, scaleW);
+                treeGroup.add(trunk);
+
+                if (isDeadTree) {
+                    // Add twisted gnarled branches
+                    const branchCount = 2 + Math.floor(seededRandom(s + 9) * 3);
+                    for (let b = 0; b < branchCount; b++) {
+                        const branch = new THREE.Mesh(branchGeo, trunkMat);
+                        branch.position.y = (2.8 + b * 1.4) * scaleH;
+                        branch.rotation.z = (b % 2 === 0 ? 1 : -1) * (0.55 + seededRandom(s + b * 13) * 0.45);
+                        branch.rotation.y = seededRandom(s + b * 17) * Math.PI * 2;
+                        treeGroup.add(branch);
+                    }
+                } else {
+                    // Dark towering pine layers
+                    const pine1 = new THREE.Mesh(foliageGeo, foliageMat);
+                    pine1.scale.set(scaleW * 1.15, scaleH, scaleW * 1.15);
+                    treeGroup.add(pine1);
+
+                    const pine2 = new THREE.Mesh(foliageGeo, foliageMat);
+                    pine2.position.y = 1.9 * scaleH;
+                    pine2.scale.set(scaleW * 0.85, scaleH * 0.85, scaleW * 0.85);
+                    treeGroup.add(pine2);
+                }
+
+                group.add(treeGroup);
+                colliders.push({ x: worldX, z: worldZ, radius: 0.45 * scaleW });
+            }
+
+            // Scatter a few dark jagged rocks & fallen logs
+            const rockCount = Math.floor(seededRandom(baseSeed + 50) * 4);
+            for (let r = 0; r < rockCount; r++) {
+                const rs = baseSeed + r * 31 + 200;
+                const rx = (seededRandom(rs + 1) - 0.5) * CHUNK_SIZE;
+                const rz = (seededRandom(rs + 2) - 0.5) * CHUNK_SIZE;
+                const rock = new THREE.Mesh(rockGeo, rockMat);
+                rock.position.set(rx, 0.25, rz);
+                rock.rotation.set(seededRandom(rs + 3) * 3, seededRandom(rs + 4) * 3, 0);
+                const rScale = 0.6 + seededRandom(rs + 5) * 1.1;
+                rock.scale.set(rScale * 1.3, rScale * 0.7, rScale);
+                group.add(rock);
+            }
+
+            scene.add(group);
+            return { group, colliders };
+        }
+
+        function updateInfiniteChunks() {
+            const playerChunkX = Math.round(camera.position.x / CHUNK_SIZE);
+            const playerChunkZ = Math.round(camera.position.z / CHUNK_SIZE);
+            const neededKeys = new Set();
+
+            for (let dx = -RENDER_RADIUS; dx <= RENDER_RADIUS; dx++) {
+                for (let dz = -RENDER_RADIUS; dz <= RENDER_RADIUS; dz++) {
+                    const cx = playerChunkX + dx;
+                    const cz = playerChunkZ + dz;
+                    const key = `${cx},${cz}`;
+                    neededKeys.add(key);
+
+                    if (!activeChunks.has(key)) {
+                        activeChunks.set(key, createChunk(cx, cz));
+                    }
+                }
+            }
+
+            // Unload far-away chunks to keep memory flat forever
+            for (const [key, chunkObj] of activeChunks.entries()) {
+                if (!neededKeys.has(key)) {
+                    scene.remove(chunkObj.group);
+                    activeChunks.delete(key);
+                }
+            }
+        }
+
+        /**
+         * ============================================================================
+         * 5. PLAYER MOVEMENT, COLLISION & MOBILE TOUCH / DESKTOP CONTROLS
+         * ============================================================================
+         */
+        let yaw = 0;
+        let pitch = 0;
+        const moveInput = { x: 0, y: 0 }; // x: strafe (-1..1), y: forward/back (-1..1)
+        const keysPressed = {};
+
+        // Flashlight Sway & Flicker State
+        let walkBobTime = 0;
+        let flickerTimer = 0;
+
+        // Desktop Keyboard Support
+        window.addEventListener('keydown', (e) => {
+            keysPressed[e.code] = true;
+            if (e.code === 'KeyF') toggleFlashlight();
+        });
+        window.addEventListener('keyup', (e) => {
+            keysPressed[e.code] = false;
+        });
+
+        // Desktop Mouse Look (when pointer locked or dragging)
+        let isMouseDragging = false;
+        let prevMouseX = 0;
+        let prevMouseY = 0;
+
+        renderer.domElement.addEventListener('mousedown', (e) => {
+            isMouseDragging = true;
+            prevMouseX = e.clientX;
+            prevMouseY = e.clientY;
+        });
+        window.addEventListener('mouseup', () => {
+            isMouseDragging = false;
+        });
+        window.addEventListener('mousemove', (e) => {
+            if (!isMouseDragging) return;
+            const dx = e.clientX - prevMouseX;
+            const dy = e.clientY - prevMouseY;
+            prevMouseX = e.clientX;
+            prevMouseY = e.clientY;
+            yaw -= dx * 0.004;
+            pitch = Math.max(-Math.PI * 0.42, Math.min(Math.PI * 0.42, pitch - dy * 0.004));
+        });
+
+        // Mobile Virtual Joystick (Left Half)
+        const joystickZone = document.getElementById('joystick-zone');
+        const joystickBase = document.getElementById('joystick-base');
+        const joystickKnob = document.getElementById('joystick-knob');
+        let joyTouchId = null;
+        let joyOrigin = { x: 0, y: 0 };
+        const maxJoyRadius = 42;
+
+        joystickZone.addEventListener('touchstart', (e) => {
+            if (joyTouchId !== null) return;
+            const touch = e.changedTouches[0];
+            joyTouchId = touch.identifier;
+            const rect = joystickBase.getBoundingClientRect();
+            joyOrigin = {
+                x: rect.left + rect.width / 2,
+                y: rect.top + rect.height / 2
+            };
+            joystickBase.style.opacity = '1';
+            updateJoystick(touch.clientX, touch.clientY);
+        }, { passive: true });
+
+        joystickZone.addEventListener('touchmove', (e) => {
+            for (let i = 0; i < e.changedTouches.length; i++) {
+                const t = e.changedTouches[i];
+                if (t.identifier === joyTouchId) {
+                    updateJoystick(t.clientX, t.clientY);
+                    break;
+                }
+            }
+        }, { passive: true });
+
+        function resetJoystick(e) {
+            for (let i = 0; i < e.changedTouches.length; i++) {
+                if (e.changedTouches[i].identifier === joyTouchId) {
+                    joyTouchId = null;
+                    moveInput.x = 0;
+                    moveInput.y = 0;
+                    joystickKnob.style.transform = 'translate(0px, 0px)';
+                    joystickBase.style.opacity = '0.5';
+                    break;
+                }
+            }
+        }
+        joystickZone.addEventListener('touchend', resetJoystick, { passive: true });
+        joystickZone.addEventListener('touchcancel', resetJoystick, { passive: true });
+
+        function updateJoystick(clientX, clientY) {
+            let dx = clientX - joyOrigin.x;
+            let dy = clientY - joyOrigin.y;
+            const dist = Math.hypot(dx, dy);
+            if (dist > maxJoyRadius) {
+                dx = (dx / dist) * maxJoyRadius;
+                dy = (dy / dist) * maxJoyRadius;
+            }
+            joystickKnob.style.transform = `translate(${dx}px, ${dy}px)`;
+            moveInput.x = dx / maxJoyRadius;
+            moveInput.y = -dy / maxJoyRadius; // Up is positive forward
+        }
+
+        // Mobile Touch Look (Right Half)
+        const lookZone = document.getElementById('look-zone');
+        let lookTouchId = null;
+        let lastLookX = 0;
+        let lastLookY = 0;
+
+        lookZone.addEventListener('touchstart', (e) => {
+            if (lookTouchId !== null) return;
+            const touch = e.changedTouches[0];
+            lookTouchId = touch.identifier;
+            lastLookX = touch.clientX;
+            lastLookY = touch.clientY;
+        }, { passive: true });
+
+        lookZone.addEventListener('touchmove', (e) => {
+            for (let i = 0; i < e.changedTouches.length; i++) {
+                const t = e.changedTouches[i];
+                if (t.identifier === lookTouchId) {
+                    const dx = t.clientX - lastLookX;
+                    const dy = t.clientY - lastLookY;
+                    lastLookX = t.clientX;
+                    lastLookY = t.clientY;
+                    yaw -= dx * 0.0055;
+                    pitch = Math.max(-Math.PI * 0.42, Math.min(Math.PI * 0.42, pitch - dy * 0.0055));
+                    break;
+                }
+            }
+        }, { passive: true });
+
+        function resetLook(e) {
+            for (let i = 0; i < e.changedTouches.length; i++) {
+                if (e.changedTouches[i].identifier === lookTouchId) {
+                    lookTouchId = null;
+                    break;
+                }
+            }
+        }
+        lookZone.addEventListener('touchend', resetLook, { passive: true });
+        lookZone.addEventListener('touchcancel', resetLook, { passive: true });
+
+        // Flashlight & Audio Buttons
+        const flashlightBtn = document.getElementById('flashlight-btn');
+        function toggleFlashlight() {
+            flashlightOn = !flashlightOn;
+            flashlight.intensity = flashlightOn ? 3.2 : 0;
+            bounceLight.intensity = flashlightOn ? 0.35 : 0;
+            flashlightBtn.style.opacity = flashlightOn ? '1' : '0.4';
+            triggerFlashlightClick();
+        }
+        flashlightBtn.addEventListener('click', toggleFlashlight);
+
+        const audioBtn = document.getElementById('audio-btn');
+        audioBtn.addEventListener('click', () => {
+            audioMuted = !audioMuted;
+            audioBtn.textContent = audioMuted ? '🔇' : '🔊';
+            if (windNoise) {
+                windNoise.mute = audioMuted;
+            }
+            if (proximityAudioEl) {
+                proximityAudioEl.muted = audioMuted;
+            }
+        });
+
+        /**
+         * ============================================================================
+         * 6. 2D BILLBOARD NEXTBOT ENTITY, PROXIMITY TINT & JUMPSCARE SYSTEM
+         * ============================================================================
+         */
+        let isPlaying = false;
+        let isJumpscaring = false;
+        let nextbotMesh = null;
+
+        const PLAYER_SPEED = 3.6;
+        const NEXTBOT_SPEED = 4.05; // Slightly faster than player
+        const CATCH_RADIUS = 1.25;
+
+        const proximityTintEl = document.getElementById('proximity-tint');
+        const grainOverlayEl = document.getElementById('grain-overlay');
+        const jumpscareOverlayEl = document.getElementById('jumpscare-overlay');
+        const jumpscareImgEl = document.getElementById('jumpscare-img');
+        const startOverlayEl = document.getElementById('start-overlay');
+        const importOverlayEl = document.getElementById('import-overlay');
+
+        function buildNextbotMesh(imageUrl) {
+            if (nextbotMesh) {
+                scene.remove(nextbotMesh);
+            }
+            const loader = new THREE.TextureLoader();
+            loader.load(imageUrl, (texture) => {
+                texture.minFilter = THREE.LinearFilter;
+                const aspect = (texture.image && texture.image.width && texture.image.height)
+                    ? texture.image.width / texture.image.height
+                    : 0.85;
+                const height = 2.55;
+                const width = height * aspect;
+
+                const geo = new THREE.PlaneGeometry(width, height);
+                const mat = new THREE.MeshStandardMaterial({
+                    map: texture,
+                    transparent: true,
+                    alphaTest: 0.05,
+                    roughness: 0.7,
+                    side: THREE.DoubleSide
+                });
+
+                nextbotMesh = new THREE.Mesh(geo, mat);
+                nextbotMesh.position.set(0, height / 2, -26);
+                scene.add(nextbotMesh);
+            });
+        }
+
+        function spawnNextbotFarAway() {
+            if (!nextbotMesh) return;
+            const angle = Math.random() * Math.PI * 2;
+            const spawnDist = 28 + Math.random() * 8;
+            nextbotMesh.position.x = camera.position.x + Math.cos(angle) * spawnDist;
+            nextbotMesh.position.z = camera.position.z + Math.sin(angle) * spawnDist;
+        }
+
+        function resetVisualDistortion() {
+            proximityTintEl.style.background = 'none';
+            grainOverlayEl.style.opacity = '0';
+            renderer.domElement.style.filter = 'none';
+        }
+
+        function triggerJumpscare() {
+            if (isJumpscaring) return;
+            isJumpscaring = true;
+            isPlaying = false;
+
+            resetVisualDistortion();
+            jumpscareImgEl.src = importedImageUrl;
+            jumpscareOverlayEl.classList.remove('hidden');
+
+            // Play very loud audio of the imported file
+            if (proximityAudioEl) {
+                proximityAudioEl.muted = false;
+                proximityAudioEl.currentTime = 0;
+                if (proximityGainNode && audioCtx) {
+                    if (audioCtx.state === 'suspended') audioCtx.resume();
+                    proximityGainNode.gain.setValueAtTime(2.8, audioCtx.currentTime); // Boosted loud gain
+                } else {
+                    proximityAudioEl.volume = 1.0;
+                }
+                proximityAudioEl.play().catch(() => {});
+            }
+
+            // After jumpscare finishes, return to the PLAY menu screen
+            setTimeout(() => {
+                jumpscareOverlayEl.classList.add('hidden');
+                if (proximityAudioEl) {
+                    proximityAudioEl.pause();
+                    proximityAudioEl.currentTime = 0;
+                    proximityAudioEl.muted = audioMuted;
+                    if (proximityGainNode && audioCtx) {
+                        proximityGainNode.gain.setValueAtTime(0, audioCtx.currentTime);
+                    }
+                }
+
+                // Reset player & entity positions for next spawn
+                camera.position.set(0, 1.7, 0);
+                yaw = 0;
+                pitch = 0;
+                moveInput.x = 0;
+                moveInput.y = 0;
+                isJumpscaring = false;
+
+                startOverlayEl.style.display = 'flex';
+            }, 2200);
+        }
+
+        function updateNextbotAndEffects(dt) {
+            if (!nextbotMesh || !isPlaying || isJumpscaring) return;
+
+            // 1. Move Nextbot directly toward the player slightly faster than player speed
+            const dx = camera.position.x - nextbotMesh.position.x;
+            const dz = camera.position.z - nextbotMesh.position.z;
+            const dist = Math.hypot(dx, dz);
+
+            if (dist > 0.001) {
+                nextbotMesh.position.x += (dx / dist) * NEXTBOT_SPEED * dt;
+                nextbotMesh.position.z += (dz / dist) * NEXTBOT_SPEED * dt;
+            }
+
+            // 2. Always face the 2D Nextbot plane horizontally toward the player
+            nextbotMesh.lookAt(camera.position.x, nextbotMesh.position.y, camera.position.z);
+
+            // 3. Check Catch / Jumpscare Collision
+            if (dist <= CATCH_RADIUS) {
+                triggerJumpscare();
+                return;
+            }
+
+            // 4. Proximity Audio Volume (closer = louder)
+            const maxHearDist = 26;
+            const hearRatio = Math.max(0, Math.min(1, 1 - (dist - CATCH_RADIUS) / (maxHearDist - CATCH_RADIUS)));
+            const curvedVol = Math.pow(hearRatio, 1.6);
+
+            if (proximityAudioEl && !audioMuted) {
+                if (proximityAudioEl.paused) {
+                    proximityAudioEl.play().catch(() => {});
+                }
+                if (proximityGainNode && audioCtx) {
+                    if (audioCtx.state === 'suspended') audioCtx.resume();
+                    proximityGainNode.gain.setTargetAtTime(curvedVol * 1.15, audioCtx.currentTime, 0.05);
+                } else {
+                    proximityAudioEl.volume = Math.min(1, curvedVol);
+                }
+            }
+
+            // 5. Directional Red Tint Streak on Screen Edge Relative to Player's Facing Direction
+            const maxTintDist = 18;
+            if (dist < maxTintDist) {
+                const proximityIntensity = Math.max(0, Math.min(1, 1 - (dist - CATCH_RADIUS) / (maxTintDist - CATCH_RADIUS)));
+
+                // World angle from player to entity
+                const worldAngleToEntity = Math.atan2(nextbotMesh.position.x - camera.position.x, nextbotMesh.position.z - camera.position.z);
+                // Player looks along (-sin(yaw), -cos(yaw)), which has world angle = yaw + PI
+                const forwardAngle = yaw + Math.PI;
+                // Relative angle: 0 = directly in front, PI/-PI = behind, +PI/2 = left, -PI/2 = right
+                let relAngle = worldAngleToEntity - forwardAngle;
+                while (relAngle > Math.PI) relAngle -= Math.PI * 2;
+                while (relAngle < -Math.PI) relAngle += Math.PI * 2;
+
+                // Map relative angle to screen perimeter coordinates (50% = center)
+                // In front -> top edge (y=0%), Behind -> bottom edge (y=100%), Left -> x=0%, Right -> x=100%
+                const screenX = 50 - Math.sin(relAngle) * 50;
+                const screenY = 50 - Math.cos(relAngle) * 50;
+
+                const alpha = (0.15 + proximityIntensity * 0.72).toFixed(3);
+                const spread = Math.round(14 + proximityIntensity * 34);
+
+                proximityTintEl.style.background = `radial-gradient(circle at ${screenX.toFixed(1)}% ${screenY.toFixed(1)}%, rgba(220, 15, 15, ${alpha}) 0%, rgba(180, 0, 0, ${(alpha * 0.45).toFixed(3)}) ${spread}%, transparent ${spread + 26}%)`;
+            } else {
+                proximityTintEl.style.background = 'none';
+            }
+
+            // 6. Super-Close Grain & Grayscale (preserving red directional tints above canvas)
+            const superCloseDist = 7.5;
+            if (dist < superCloseDist) {
+                const closeFactor = Math.max(0, Math.min(1, 1 - (dist - CATCH_RADIUS) / (superCloseDist - CATCH_RADIUS)));
+                renderer.domElement.style.filter = `grayscale(${(closeFactor * 100).toFixed(0)}%) contrast(${(100 + closeFactor * 45).toFixed(0)}%)`;
+                grainOverlayEl.style.opacity = (closeFactor * 0.95).toFixed(2);
+            } else {
+                renderer.domElement.style.filter = 'none';
+                grainOverlayEl.style.opacity = '0';
+            }
+        }
+
+        // Start Overlay ("PLAY" Button) Dismissal & Spawn
+        document.getElementById('start-btn').addEventListener('click', async () => {
+            await initAudio();
+            initProximityWebAudio();
+            if (audioCtx && audioCtx.state === 'suspended') {
+                await audioCtx.resume();
+            }
+            if (proximityAudioEl && !audioMuted) {
+                proximityAudioEl.play().catch(() => {});
+            }
+
+            spawnNextbotFarAway();
+            resetVisualDistortion();
+            isPlaying = true;
+            startOverlayEl.style.display = 'none';
+        });
+
+        // One-Time Import Handlers
+        const imgInput = document.getElementById('img-input');
+        const audInput = document.getElementById('aud-input');
+        const confirmBtn = document.getElementById('confirm-assets-btn');
+
+        function checkImportReady() {
+            if (pendingImageFile && pendingAudioFile) {
+                confirmBtn.disabled = false;
+                confirmBtn.classList.remove('text-neutral-600');
+                confirmBtn.classList.add('text-red-500', 'border-red-900');
+            }
+        }
+
+        imgInput.addEventListener('change', (e) => {
+            if (e.target.files && e.target.files[0]) {
+                pendingImageFile = e.target.files[0];
+                document.getElementById('img-status').textContent = '✓ Image Loaded';
+                document.getElementById('img-label').classList.add('border-red-900');
+                checkImportReady();
+            }
+        });
+
+        audInput.addEventListener('change', (e) => {
+            if (e.target.files && e.target.files[0]) {
+                pendingAudioFile = e.target.files[0];
+                document.getElementById('aud-status').textContent = '✓ Audio Loaded';
+                document.getElementById('aud-label').classList.add('border-red-900');
+                checkImportReady();
+            }
+        });
+
+        confirmBtn.addEventListener('click', async () => {
+            if (!pendingImageFile || !pendingAudioFile) return;
+            confirmBtn.textContent = 'SAVING...';
+            try {
+                await saveAsset('nextbot_image', pendingImageFile);
+                await saveAsset('nextbot_audio', pendingAudioFile);
+            } catch (e) {}
+
+            importedImageUrl = URL.createObjectURL(pendingImageFile);
+            importedAudioUrl = URL.createObjectURL(pendingAudioFile);
+
+            buildNextbotMesh(importedImageUrl);
+            setupEntityAudio(importedAudioUrl);
+
+            importOverlayEl.remove();
+            startOverlayEl.classList.remove('hidden');
+            startOverlayEl.style.display = 'flex';
+        });
+
+        /**
+         * ============================================================================
+         * 7. MAIN 60 FPS ANIMATION & PHYSICS LOOP
+         * ============================================================================
+         */
+        let lastTime = 0;
+        const coordsDisplay = document.getElementById('coords-display');
+
+        function resolveTreeCollisions(nextX, nextZ) {
+            const playerRadius = 0.42;
+            let resolvedX = nextX;
+            let resolvedZ = nextZ;
+
+            for (const chunkObj of activeChunks.values()) {
+                for (let i = 0; i < chunkObj.colliders.length; i++) {
+                    const tree = chunkObj.colliders[i];
+                    const dx = resolvedX - tree.x;
+                    const dz = resolvedZ - tree.z;
+                    const minDist = playerRadius + tree.radius;
+                    const distSq = dx * dx + dz * dz;
+
+                    if (distSq < minDist * minDist && distSq > 0.00001) {
+                        const dist = Math.sqrt(distSq);
+                        const overlap = minDist - dist;
+                        resolvedX += (dx / dist) * overlap;
+                        resolvedZ += (dz / dist) * overlap;
+                    }
+                }
+            }
+            return { x: resolvedX, z: resolvedZ };
+        }
+
+        function animate(timestamp) {
+            requestAnimationFrame(animate);
+
+            if (!lastTime) lastTime = timestamp;
+            const dt = Math.min((timestamp - lastTime) / 1000, 0.1);
+            lastTime = timestamp;
+
+            if (!isPlaying || isJumpscaring) {
+                renderer.render(scene, camera);
+                return;
+            }
+
+            // Combine keyboard & touch joystick movement
+            let forward = moveInput.y;
+            let strafe = moveInput.x;
+
+            if (keysPressed['KeyW'] || keysPressed['ArrowUp']) forward += 1;
+            if (keysPressed['KeyS'] || keysPressed['ArrowDown']) forward -= 1;
+            if (keysPressed['KeyD'] || keysPressed['ArrowRight']) strafe += 1;
+            if (keysPressed['KeyA'] || keysPressed['ArrowLeft']) strafe -= 1;
+
+            // Normalize diagonal speed
+            const mag = Math.hypot(forward, strafe);
+            if (mag > 1) {
+                forward /= mag;
+                strafe /= mag;
+            }
+
+            const moveSpeed = PLAYER_SPEED; // Tense, deliberate walking speed in the dark
+            if (mag > 0.05) {
+                const sinY = Math.sin(yaw);
+                const cosY = Math.cos(yaw);
+
+                const vx = (-sinY * forward + cosY * strafe) * moveSpeed * dt;
+                const vz = (-cosY * forward - sinY * strafe) * moveSpeed * dt;
+
+                const resolved = resolveTreeCollisions(camera.position.x + vx, camera.position.z + vz);
+                camera.position.x = resolved.x;
+                camera.position.z = resolved.z;
+
+                // Subtle head-bob & flashlight hand sway while walking
+                walkBobTime += dt * 9.5;
+                stepTimer += dt * 9.5;
+                if (stepTimer >= Math.PI) {
+                    stepTimer = 0;
+                    triggerFootstep();
+                }
+
+                camera.position.y = 1.7 + Math.sin(walkBobTime * 2) * 0.045;
+                flashlightTarget.position.x = Math.cos(walkBobTime) * 0.25;
+                flashlightTarget.position.y = -0.1 + Math.abs(Math.sin(walkBobTime)) * 0.18;
+            } else {
+                // Idle breathing sway
+                walkBobTime += dt * 1.8;
+                camera.position.y = 1.7 + Math.sin(walkBobTime) * 0.012;
+                flashlightTarget.position.x = Math.cos(walkBobTime * 0.7) * 0.08;
+                flashlightTarget.position.y = -0.1 + Math.sin(walkBobTime) * 0.06;
+            }
+
+            // Rare eerie micro-flicker on the flashlight beam
+            if (flashlightOn) {
+                flickerTimer -= dt;
+                if (flickerTimer <= 0) {
+                    if (Math.random() < 0.015) {
+                        flashlight.intensity = 1.6 + Math.random() * 1.2;
+                        flickerTimer = 0.06;
+                    } else {
+                        flashlight.intensity = 3.2;
+                    }
+                }
+            }
+
+            camera.rotation.y = yaw;
+            camera.rotation.x = pitch;
+
+            // Update Nextbot chase, directional proximity tint, grain/grayscale & jumpscare
+            updateNextbotAndEffects(dt);
+
+            // Update infinite world chunks around player
+            updateInfiniteChunks();
+
+            // Update subtle coordinate readout
+            coordsDisplay.textContent = `${Math.round(camera.position.x)}m, ${Math.round(-camera.position.z)}m`;
+
+            renderer.render(scene, camera);
+        }
+
+        // Responsive Window Resize
+        window.addEventListener('resize', () => {
+            camera.aspect = window.innerWidth / window.innerHeight;
+            camera.updateProjectionMatrix();
+            renderer.setSize(window.innerWidth, window.innerHeight);
+        });
+
+        // Boot check: Load permanent image & audio from IndexedDB or prompt first-time import
+        window.onload = async function () {
+            updateInfiniteChunks();
+            requestAnimationFrame(animate);
+
+            try {
+                const savedImg = await loadAsset('nextbot_image');
+                const savedAud = await loadAsset('nextbot_audio');
+
+                if (savedImg && savedAud) {
+                    importedImageUrl = URL.createObjectURL(savedImg);
+                    importedAudioUrl = URL.createObjectURL(savedAud);
+                    buildNextbotMesh(importedImageUrl);
+                    setupEntityAudio(importedAudioUrl);
+
+                    importOverlayEl.remove();
+                    startOverlayEl.classList.remove('hidden');
+                    startOverlayEl.style.display = 'flex';
+                } else {
+                    importOverlayEl.classList.remove('hidden');
+                }
+            } catch (e) {
+                importOverlayEl.classList.remove('hidden');
+            }
+        };
+    </script>
+</body>
+</html>
